@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>ROBLOX - Classic Web Client (2008)</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: Verdana, sans-serif; background: #87CEEB; user-select: none; }
+    #login { position: absolute; inset: 0; background: #e3e3e3; display: flex; align-items: center; justify-content: center; z-index: 10; }
+    .box { background: #fff; border: 2px solid #555; padding: 20px; width: 320px; text-align: center; box-shadow: 4px 4px 0px #888; }
+    .banner { background: #cc0000; color: white; font-weight: bold; padding: 8px; font-size: 20px; margin-bottom: 12px; letter-spacing: 1px; border: 1px solid #800000; }
+    input, button { width: 90%; padding: 7px; margin: 6px 0; font-family: Verdana; font-size: 13px; }
+    button { background: #2b6cb0; color: white; border: 1px solid #1a365d; cursor: pointer; font-weight: bold; }
+    button:hover { background: #1e4e8c; }
+    .green-btn { background: #2f855a; border-color: #1c4532; }
+    .green-btn:hover { background: #22543d; }
+    #status { font-size: 11px; color: #cc0000; margin-top: 8px; font-weight: bold; }
+    #topbar { position: absolute; top: 0; left: 0; right: 0; background: rgba(190,190,190,0.85); padding: 4px 10px; font-size: 13px; display: flex; justify-content: space-between; border-bottom: 1px solid #555; }
+    #health { background: #00cc00; color: white; padding: 2px 12px; font-weight: bold; border: 1px solid #005500; }
+    #chatbox { position: absolute; top: 35px; left: 10px; width: 290px; background: rgba(255,255,255,0.7); padding: 6px; font-size: 12px; border: 1px solid #888; }
+    #messages { height: 110px; overflow-y: auto; margin-bottom: 4px; }
+    #controls { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.6); color: white; padding: 6px 10px; font-size: 11px; }
+  </style>
+</head>
+<body>
+
+<div id="login">
+  <div class="box">
+    <div class="banner">ROBLOX (2008 Build)</div>
+    <input id="username" placeholder="Username" value="Builderman">
+    <input id="roomCode" placeholder="Room Code (e.g. BRICK08)" value="BRICK08">
+    <button class="green-btn" onclick="hostGame()">1. Host Room (You)</button>
+    <button onclick="joinGame()">2. Join Room (Friend)</button>
+    <div id="status">Enter a room code. Host clicks Green, Friend clicks Blue.</div>
+  </div>
+</div>
+
+<div id="topbar">
+  <div><b>Tools</b> | <b>Insert</b> | <b>Fullscreen</b> | Room: <b id="roomLabel"></b></div>
+  <div id="health">Health: 100%</div>
+</div>
+
+<div id="chatbox">
+  <div id="messages"><div><i>[System]: Welcome to ROBLOX!</i></div></div>
+  <input id="chatInput" placeholder="Press Enter to chat..." style="width:94%; margin:0;">
+</div>
+
+<div id="controls">WASD: Move | Space: Jump</div>
+
+<script src="https://cloudflare.com"></script>
+<script src="https://unpkg.com"></script>
+<script>
+  let peer, connections = [], scene, camera, renderer, myAvatar;
+  const players = {};
+  let velocityY = 0, isGrounded = true;
+
+  function setStatus(msg) { document.getElementById('status').innerText = msg; }
+
+  function createNoobAvatar() {
+    const group = new THREE.Group();
+    const matYellow = new THREE.MeshLambertMaterial({ color: 0xf5cd30 });
+    const matBlue = new THREE.MeshLambertMaterial({ color: 0x0d69ac });
+    const matGreen = new THREE.MeshLambertMaterial({ color: 0x4b974b });
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 1.1), matYellow);
+    head.position.y = 3.6;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 1), matBlue);
+    torso.position.y = 2;
+    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), matYellow);
+    leftArm.position.set(-1.5, 2, 0);
+    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), matYellow);
+    rightArm.position.set(1.5, 2, 0);
+    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), matGreen);
+    leftLeg.position.set(-0.5, 0, 0);
+    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), matGreen);
+    rightLeg.position.set(0.5, 0, 0);
+
+    group.add(head, torso, leftArm, rightArm, leftLeg, rightLeg);
+    return group;
+  }
+
+  function hostGame() {
+    const code = document.getElementById('roomCode').value.trim().toUpperCase();
+    if (!code) return setStatus("Please enter a room code!");
+    setStatus("Creating room " + code + "...");
+    peer = new Peer('rblx2008-' + code);
+
+    peer.on('open', () => {
+      start3D(code);
+      addChat("System", "Room hosted! Tell your friend to join code: " + code);
+    });
+
+    peer.on('connection', (conn) => {
+      setupConnection(conn);
+      addChat("System", "A player joined the server!");
+    });
+
+    peer.on('error', (err) => setStatus("Error: Room code taken or network blocked."));
+  }
+
+  function joinGame() {
+    const code = document.getElementById('roomCode').value.trim().toUpperCase();
+    if (!code) return setStatus("Please enter a room code!");
+    setStatus("Connecting to " + code + "...");
+    peer = new Peer();
+
+    peer.on('open', () => {
+      const conn = peer.connect('rblx2008-' + code);
+      conn.on('open', () => {
+        start3D(code);
+        setupConnection(conn);
+        addChat("System", "Connected to host!");
+      });
+    });
+
+    peer.on('error', (err) => setStatus("Could not find room " + code + ". Did the host start it?"));
+  }
+
+  function setupConnection(conn) {
+    connections.push(conn);
+    conn.on('data', (data) => {
+      if (data.type === 'move') {
+        if (!players[conn.peer]) {
+          players[conn.peer] = createNoobAvatar();
+          scene.add(players[conn.peer]);
+        }
+        players[conn.peer].position.set(data.x, data.y, data.z);
+        players[conn.peer].rotation.y = data.rot;
+      } else if (data.type === 'chat') {
+        addChat(data.name, data.text);
+      }
+      // Relay to other guests if acting as host
+      connections.forEach(c => { if (c !== conn && c.open) c.send(data); });
+    });
+
+    conn.on('close', () => {
+      if (players[conn.peer]) { scene.remove(players[conn.peer]); delete players[conn.peer]; }
+      addChat("System", "A player left the game.");
+    });
+  }
+
+  function broadcast(data) {
+    connections.forEach(c => { if (c.open) c.send(data); });
+  }
+
+  function addChat(name, text) {
+    const msgDiv = document.getElementById('messages');
+    msgDiv.innerHTML += `<div><b>${name}:</b> ${text}</div>`;
+    msgDiv.scrollTop = msgDiv.scrollHeight;
+  }
+
+  function start3D(code) {
+    const username = document.getElementById('username').value || 'Guest';
+    document.getElementById('login').style.display = 'none';
+    document.getElementById('roomLabel').innerText = code;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+    camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.position.set(20, 40, 20);
+    scene.add(light, new THREE.AmbientLight(0x777777));
+
+    // Classic Grey Baseplate & Stud Grid
+    const baseplate = new THREE.Mesh(
+      new THREE.BoxGeometry(100, 1, 100),
+      new THREE.MeshLambertMaterial({ color: 0x6e6e6e })
+    );
+    baseplate.position.y = -1.5;
+    scene.add(baseplate, new THREE.GridHelper(100, 50, 0x444444, 0x555555));
+
+    // Classic Spawn Pad
+    const spawn = new THREE.Mesh(
+      new THREE.BoxGeometry(6, 0.4, 6),
+      new THREE.MeshLambertMaterial({ color: 0x999999 })
+    );
+    spawn.position.y = -0.8;
+    scene.add(spawn);
+
+    myAvatar = createNoobAvatar();
+    scene.add(myAvatar);
+
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      if (document.activeElement.id === 'chatInput') return;
+      keys[e.key.toLowerCase()] = true;
+      if (e.code === 'Space' && isGrounded) { velocityY = 0.35; isGrounded = false; }
+    });
+    window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    document.getElementById('chatInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.value.trim()) {
+        const text = e.target.value.trim();
+        addChat(username, text);
+        broadcast({ type: 'chat', name: username, text });
+        e.target.value = '';
+        e.target.blur();
+      }
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      let moved = false;
+      if (keys['w']) { myAvatar.position.z -= 0.25; myAvatar.rotation.y = Math.PI; moved = true; }
+      if (keys['s']) { myAvatar.position.z += 0.25; myAvatar.rotation.y = 0; moved = true; }
+      if (keys['a']) { myAvatar.position.x -= 0.25; myAvatar.rotation.y = -Math.PI / 2; moved = true; }
+      if (keys['d']) { myAvatar.position.x += 0.25; myAvatar.rotation.y = Math.PI / 2; moved = true; }
+
+      if (!isGrounded || velocityY !== 0) {
+        myAvatar.position.y += velocityY;
+        velocityY -= 0.02;
+        if (myAvatar.position.y <= 0) { myAvatar.position.y = 0; velocityY = 0; isGrounded = true; }
+        moved = true;
+      }
+
+      if (moved) {
+        broadcast({ type: 'move', x: myAvatar.position.x, y: myAvatar.position.y, z: myAvatar.position.z, rot: myAvatar.rotation.y });
+      }
+
+      camera.position.set(myAvatar.position.x, myAvatar.position.y + 8, myAvatar.position.z + 14);
+      camera.lookAt(myAvatar.position);
+      renderer.render(scene, camera);
+    }
+    animate();
+  }
+</script>
+</body>
+</html>
